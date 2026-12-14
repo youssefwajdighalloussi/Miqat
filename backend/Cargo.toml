@@ -1,0 +1,20 @@
+[package]
+name = "miqat-backend"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+miqat-shared = { path = "../shared" }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+tzf-rs = "2"
+dirs = "6"
+toml = "0.9"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+
+[target.'cfg(desktop)'.dependencies]
+notify-rust = "4"
+rodio = "0.20"
+

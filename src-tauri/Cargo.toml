@@ -1,0 +1,28 @@
+[package]
+name = "miqat"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[dependencies]
+miqat-shared = { path = "../shared" }
+miqat-backend = { path = "../backend" }
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+tauri-plugin-geolocation = "2"
+tauri-plugin-store = "2"
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+notify-rust = "4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+time = "0.3"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+

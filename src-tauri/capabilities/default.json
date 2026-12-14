@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissions used by Miqat",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "notification:default",
+    "geolocation:allow-check-permissions",
+    "geolocation:allow-request-permissions",
+    "geolocation:allow-get-current-position",
+    "store:default"
+  ]
+}
