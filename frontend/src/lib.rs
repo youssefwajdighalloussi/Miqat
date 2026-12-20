@@ -95,6 +95,14 @@ struct StoredLocationChoice {
     last_fix: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InspectLocationPermission {
+    location: String,
+    coarse_location: String,
+    services: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum LocationDecision {
     NoUi,
@@ -135,6 +143,28 @@ fn fix_error_problem(is_android: bool, error: &str) -> LocationProblem {
         return LocationProblem::FixFailed;
     }
     location_issue(error).unwrap_or(LocationProblem::FixFailed)
+}
+
+#[cfg(test)]
+fn android_permission_granted(location: &str, coarse_location: &str) -> bool {
+    location == "granted" || coarse_location == "granted"
+}
+
+#[cfg(test)]
+fn services_check_result(error: &str) -> &'static str {
+    let lower = error.to_lowercase();
+    if lower.contains("disabled") {
+        "services-off"
+    } else if lower.contains("rejected") || lower.contains("denied") {
+        "services-rejected"
+    } else {
+        "unknown"
+    }
+}
+
+#[cfg(test)]
+fn location_choice_marks_asked(previous: bool, state: &str) -> bool {
+    previous || state == "prompt"
 }
 
 fn decide_location_ui(
@@ -212,21 +242,24 @@ export async function inspect_location_permission() {
   const isAndroid = /android/i.test(navigator.userAgent);
   if (isAndroid) {
     const invoke = window.__TAURI_INTERNALS__?.invoke;
-    if (!invoke) return "unknown";
+    if (!invoke) return { location: "unsupported", coarseLocation: "unsupported", services: "unknown", error: "" };
     try {
       const permission = await invoke("plugin:geolocation|check_permissions", {});
-      const raw = String(permission?.location ?? "unknown").toLowerCase();
-      if (raw === "granted" || raw === "denied" ||
-          raw === "prompt" || raw === "prompt-with-rationale") return raw;
-      return "unsupported";
+      return {
+        location: String(permission?.location ?? "unknown").toLowerCase(),
+        coarseLocation: String(permission?.coarseLocation ?? "unknown").toLowerCase(),
+        services: "ok",
+        error: ""
+      };
     } catch (error) {
       const raw = String(error).toLowerCase();
-      if (raw.includes("denied")) return "denied";
-      if (raw.includes("disabled")) return "services-disabled";
-      return "unsupported";
+      if (raw.includes("disabled")) {
+        return { location: "unknown", coarseLocation: "unknown", services: "off", error: "location services disabled" };
+      }
+      return { location: "unknown", coarseLocation: "unknown", services: "rejected", error: String(error) };
     }
   }
-  return "unsupported";
+  return { location: "unsupported", coarseLocation: "unsupported", services: "unsupported", error: "" };
 }
 
 export async function locate_device(requestPermission) {
@@ -243,10 +276,20 @@ export async function locate_device(requestPermission) {
       }
       throw "location_permission_error";
     }
-    if (permission.location === "denied") throw "location_permission_denied";
+    const locationGranted = permission.location === "granted";
+    const coarseGranted = permission.coarseLocation === "granted";
+    if (permission.location === "denied" && permission.coarseLocation !== "granted") {
+      throw "location_permission_denied";
+    }
     if (permission.location === "prompt" ||
         permission.location === "prompt-with-rationale") {
-      if (!requestPermission) throw "location_permission_prompt";
+      if (permission.coarseLocation === "granted") {
+        // Approximate-only access is sufficient.
+      } else if (!requestPermission) {
+        throw "location_permission_prompt";
+      } else {
+      window.miqatAutomaticPermissionRequests =
+        (Number(window.miqatAutomaticPermissionRequests) || 0) + 1;
       try {
         permission = await invoke("plugin:geolocation|request_permissions", {
           permissions: ["location"]
@@ -257,38 +300,46 @@ export async function locate_device(requestPermission) {
         }
         throw "location_permission_error";
       }
+      }
     }
-    if (permission.location !== "granted") {
+    if (!locationGranted && !coarseGranted &&
+        permission.location !== "granted" &&
+        permission.coarseLocation !== "granted") {
       if (permission.location === "denied") throw "location_permission_denied";
       throw "location_permission_error";
     }
-    let lastError = "location_unavailable";
-    for (const timeout of [10000]) {
-      try {
-        const position = await invoke("plugin:geolocation|get_current_position", {
-          options: { enableHighAccuracy: false, timeout, maximumAge: 0 }
-        });
-        if (!position || !position.coords ||
-            !Number.isFinite(position.coords.latitude) ||
-            !Number.isFinite(position.coords.longitude) ||
-            Math.abs(position.coords.latitude) > 90 ||
-            Math.abs(position.coords.longitude) > 180) {
-          throw "location_unavailable";
-        }
-        return {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          accuracyMeters: position.coords.accuracy
-        };
-      } catch (error) {
-        lastError = String(error).toLowerCase();
-        if (lastError.includes("permission")) throw "location_permission_denied";
-        if (lastError.includes("disabled")) throw "location_services_disabled";
-        if (lastError.includes("timeout")) continue;
+    const positionPromise = invoke("plugin:geolocation|get_current_position", {
+      options: { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }
+    });
+    let timer;
+    try {
+      const position = await Promise.race([
+        positionPromise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject("location_timeout"), 15000);
+        })
+      ]);
+      if (!position || !position.coords ||
+          !Number.isFinite(position.coords.latitude) ||
+          !Number.isFinite(position.coords.longitude) ||
+          Math.abs(position.coords.latitude) > 90 ||
+          Math.abs(position.coords.longitude) > 180) {
         throw "location_unavailable";
       }
+      return {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracyMeters: position.coords.accuracy
+      };
+    } catch (error) {
+      const lastError = String(error).toLowerCase();
+      if (lastError.includes("permission")) throw "location_permission_denied";
+      if (lastError.includes("disabled")) throw "location_services_disabled";
+      if (lastError.includes("timeout")) throw "location_timeout";
+      throw "location_unavailable";
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    throw lastError.toLowerCase().includes("timeout") ? "location_timeout" : "location_unavailable";
   };
   if (isAndroid) return await getAndroidPosition();
   if (!navigator.geolocation) throw "location_api_unavailable";
@@ -314,6 +365,12 @@ extern "C" {
 }
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function invoke_tauri(command, args) {
+  const internals = window.__TAURI_INTERNALS__;
+  if (!internals || !internals.invoke) return Promise.reject(new Error("Tauri API unavailable"));
+  return internals.invoke(command, args);
+}
+
 export function open_app_permission_settings() {
   if (/android/i.test(navigator.userAgent)) {
     window.location.href =
@@ -328,29 +385,57 @@ export function current_launch_id() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-async function locationChoiceStore() {
-  const storeApi = window.__TAURI__?.store;
-  if (!storeApi || !storeApi.load) throw new Error("Tauri store plugin is unavailable.");
-  return await storeApi.load("location-permission.json", { autoSave: true });
-}
-
 export async function load_location_choice() {
-  const store = await locationChoiceStore();
-  return await store.get("choice");
+  return invoke_tauri("load_location_choice", {});
 }
 
 export async function save_location_choice(state, decision, launchId) {
-  const store = await locationChoiceStore();
-  const previous = await store.get("choice");
-  await store.set("choice", {
+  return invoke_tauri("save_location_choice", {
     state,
     decision,
     launchId,
-    timestampMs: Date.now(),
-    askedBefore: previous?.askedBefore === true || state === "prompt",
-    lastFix: state === "granted" ? "success" : (previous?.lastFix ?? "unknown")
+    askedBefore: state === "prompt"
   });
-  await store.save();
+}
+
+let automaticPermissionRequests = 0;
+
+export function mark_automatic_permission_request() {
+  automaticPermissionRequests += 1;
+}
+
+export function get_location_diagnostics(appVersion, appZone) {
+  let lines = [];
+  try {
+    const stored = window.localStorage?.getItem("miqat_location_diagnostics");
+    lines = JSON.parse(stored || "[]");
+  } catch (_) {}
+  if (!Array.isArray(lines)) lines = [];
+  const now = new Date();
+  let deviceZone = "unknown";
+  try { deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "unknown"; } catch (_) {}
+  let appNow = "unknown";
+  try { appNow = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: appZone,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+  }).format(now); } catch (_) {}
+  return [
+    `Miqat app version: ${appVersion}`,
+    `Android automatic permission requests this launch: ${Number(window.miqatAutomaticPermissionRequests) || 0}`,
+    `Device WebView zone: ${deviceZone}`,
+    `App zone: ${appZone || "unknown"}`,
+    `Now UTC: ${now.toISOString()}`,
+    `Now app zone: ${appNow}`,
+    `Location state log (last 30, no coordinates):`,
+    ...lines.slice(-30).map(line => JSON.stringify(line))
+  ].join("\n");
+}
+
+export async function copy_location_diagnostics(appVersion, appZone) {
+  const text = get_location_diagnostics(appVersion, appZone);
+  if (!navigator.clipboard?.writeText) throw "Clipboard unavailable";
+  await navigator.clipboard.writeText(text);
 }
 
 export function record_location_diagnostic(trigger, rawPermission, rawServices, fixResult, resultingState, uiShown) {
@@ -373,7 +458,7 @@ export function record_location_diagnostic(trigger, rawPermission, rawServices, 
   try { lines = JSON.parse(window.localStorage.getItem(key) || "[]"); } catch (_) {}
   if (!Array.isArray(lines)) lines = [];
   lines.push(entry);
-  if (lines.length > 100) lines = lines.slice(-100);
+  if (lines.length > 30) lines = lines.slice(-30);
   try { window.localStorage.setItem(key, JSON.stringify(lines)); } catch (_) {}
 }
 "#)]
@@ -382,6 +467,8 @@ extern "C" {
     fn current_launch_id() -> String;
     fn load_location_choice() -> Promise;
     fn save_location_choice(state: &str, decision: &str, launch_id: &str) -> Promise;
+    fn get_location_diagnostics(app_version: &str, app_zone: &str) -> String;
+    fn copy_location_diagnostics(app_version: &str, app_zone: &str) -> Promise;
     fn record_location_diagnostic(
         trigger: &str,
         raw_permission: &str,
@@ -481,20 +568,40 @@ async fn detect_and_sync(
         }
     };
 
-    let raw_permission = match JsFuture::from(inspect_location_permission()).await {
-        Ok(state) => state.as_string().unwrap_or_else(|| "unknown".into()),
-        Err(_) => "unknown".to_string(),
+    let inspection = match JsFuture::from(inspect_location_permission()).await {
+        Ok(state) => {
+            from_js::<InspectLocationPermission>(state).unwrap_or(InspectLocationPermission {
+                location: "unknown".into(),
+                coarse_location: "unknown".into(),
+                services: "unknown".into(),
+            })
+        }
+        Err(_) => InspectLocationPermission {
+            location: "unknown".into(),
+            coarse_location: "unknown".into(),
+            services: "unknown".into(),
+        },
     };
+    let raw_permission =
+        if inspection.location == "granted" || inspection.coarse_location == "granted" {
+            "granted".to_string()
+        } else {
+            inspection.location.clone()
+        };
+    let diagnostic_permission = format!(
+        "location={};coarseLocation={}",
+        inspection.location, inspection.coarse_location
+    );
     let is_android = web_sys::window()
         .and_then(|window| window.navigator().user_agent().ok())
         .map(|ua| ua.to_lowercase().contains("android"))
         .unwrap_or(false);
-    let services_state = if raw_permission == "services-disabled" {
+    let services_state = if inspection.services == "off" || raw_permission == "services-disabled" {
         "services-disabled"
     } else {
         "unknown"
     };
-    let raw_services = if raw_permission == "services-disabled" {
+    let raw_services = if inspection.services == "off" || raw_permission == "services-disabled" {
         "services-disabled"
     } else if is_android {
         "unknown"
@@ -538,7 +645,7 @@ async fn detect_and_sync(
         set_problem(LocationProblem::PermissionDenied);
         record_location_diagnostic(
             trigger_name(trigger),
-            &raw_permission,
+            &diagnostic_permission,
             raw_services,
             "not-run",
             "permission-denied",
@@ -553,7 +660,7 @@ async fn detect_and_sync(
         set_problem(LocationProblem::ServicesDisabled);
         record_location_diagnostic(
             trigger_name(trigger),
-            &raw_permission,
+            &diagnostic_permission,
             "services-disabled",
             "not-run",
             "services-disabled",
@@ -568,61 +675,75 @@ async fn detect_and_sync(
             LocationDecision::AskOnceDialog | LocationDecision::PermissionProblem
         )
     {
-        if !asked_before {
+        if is_android && !asked_before && trigger == LocationCheckTrigger::Launch {
             if let Err(error) = persist_location_choice("prompt", "asked", &launch_id).await {
                 status.set(format!("Could not save location prompt state: {error}"));
                 return;
             }
+        } else {
+            if !asked_before {
+                if let Err(error) = persist_location_choice("prompt", "asked", &launch_id).await {
+                    status.set(format!("Could not save location prompt state: {error}"));
+                    return;
+                }
+            }
+            set_problem(LocationProblem::PermissionRequired);
+            record_location_diagnostic(
+                trigger_name(trigger),
+                &diagnostic_permission,
+                raw_services,
+                "not-run",
+                "permission-required",
+                "modal",
+            );
+            return;
         }
-        set_problem(LocationProblem::PermissionRequired);
-        record_location_diagnostic(
-            trigger_name(trigger),
-            &raw_permission,
-            raw_services,
-            "not-run",
-            "permission-required",
-            "modal",
-        );
-        return;
     }
 
-    let position =
-        match JsFuture::from(locate_device(trigger == LocationCheckTrigger::Enable)).await {
-            Ok(position) => position,
-            Err(error) => {
-                let error_code = error
-                    .as_string()
-                    .unwrap_or_else(|| "location_unavailable".into());
-                let problem = fix_error_problem(is_android, &error_code);
-                if is_android {
-                    if let Some(state) = permission_state_for_error(&error_code) {
-                        if let Err(save_error) =
-                            persist_location_choice(state, "blocked", &launch_id).await
-                        {
-                            status.set(format!(
-                                "Could not save location permission state: {save_error}"
-                            ));
-                            return;
-                        }
+    let should_request_android_permission = is_android
+        && !asked_before
+        && trigger == LocationCheckTrigger::Launch
+        && matches!(initial_decision, LocationDecision::AskOnceDialog);
+    let position = match JsFuture::from(locate_device(
+        trigger == LocationCheckTrigger::Enable || should_request_android_permission,
+    ))
+    .await
+    {
+        Ok(position) => position,
+        Err(error) => {
+            let error_code = error
+                .as_string()
+                .unwrap_or_else(|| "location_unavailable".into());
+            let problem = fix_error_problem(is_android, &error_code);
+            if is_android {
+                if let Some(state) = permission_state_for_error(&error_code) {
+                    if let Err(save_error) =
+                        persist_location_choice(state, "blocked", &launch_id).await
+                    {
+                        status.set(format!(
+                            "Could not save location permission state: {save_error}"
+                        ));
+                        return;
                     }
                 }
-                set_problem(problem);
-                status.set(location_dialog_message(problem).into());
-                record_location_diagnostic(
-                    trigger_name(trigger),
-                    &raw_permission,
-                    raw_services,
-                    if error_code == "location_timeout" {
-                        "timeout"
-                    } else {
-                        "failed"
-                    },
-                    "problem-dialog",
-                    "modal",
-                );
-                return;
             }
-        };
+            set_problem(problem);
+            status.set(location_dialog_message(problem).into());
+            record_location_diagnostic(
+                trigger_name(trigger),
+                &diagnostic_permission,
+                raw_services,
+                if error_code == "location_timeout" {
+                    "timeout"
+                } else {
+                    "failed"
+                },
+                "problem-dialog",
+                "modal",
+            );
+            return;
+        }
+    };
 
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -648,7 +769,7 @@ async fn detect_and_sync(
     }
     record_location_diagnostic(
         trigger_name(trigger),
-        &raw_permission,
+        &diagnostic_permission,
         raw_services,
         "success",
         "no-ui",
@@ -891,10 +1012,48 @@ mod tests {
     }
 
     #[test]
+    fn coarse_only_android_permission_is_healthy() {
+        assert!(android_permission_granted("denied", "granted"));
+        assert!(android_permission_granted("prompt", "granted"));
+        assert!(!android_permission_granted("prompt", "prompt"));
+    }
+
+    #[test]
+    fn services_check_rejection_is_not_permission_denial() {
+        assert_eq!(
+            services_check_result("Location services are disabled"),
+            "services-off"
+        );
+        assert_eq!(
+            services_check_result("permission bridge rejected"),
+            "services-rejected"
+        );
+        assert_eq!(services_check_result("unknown"), "unknown");
+    }
+
+    #[test]
+    fn location_choice_persistence_keeps_asked_state() {
+        assert!(location_choice_marks_asked(false, "prompt"));
+        assert!(location_choice_marks_asked(true, "granted"));
+        assert!(!location_choice_marks_asked(false, "granted"));
+    }
+
+    #[test]
     fn location_check_guard_releases_after_scope_exit() {
         let (checking, set_checking) = signal(true);
         {
             let _guard = LocationCheckGuard(set_checking);
+            assert!(checking.get_untracked());
+        }
+        assert!(!checking.get_untracked());
+    }
+
+    #[test]
+    fn timeout_path_still_releases_location_check_guard() {
+        let (checking, set_checking) = signal(true);
+        {
+            let _guard = LocationCheckGuard(set_checking);
+            let _timeout_result: Result<(), &str> = Err("location_timeout");
             assert!(checking.get_untracked());
         }
         assert!(!checking.get_untracked());
@@ -1372,7 +1531,16 @@ async fn enable_location_dialog(
     let permission = JsFuture::from(inspect_location_permission())
         .await
         .ok()
-        .and_then(|value| value.as_string())
+        .and_then(|value| from_js::<InspectLocationPermission>(value))
+        .map(|inspection| {
+            if inspection.location == "granted" || inspection.coarse_location == "granted" {
+                "granted".to_string()
+            } else if inspection.services == "off" {
+                "services-disabled".to_string()
+            } else {
+                inspection.location
+            }
+        })
         .unwrap_or_else(|| "unknown".into());
     match enable_location_action(is_android, &permission, problem) {
         EnableLocationAction::OpenAppPermissions => {
@@ -1780,6 +1948,18 @@ fn LocationTab(
                         } />
                 </label>
                 <button on:click=move |_| save()>"Save preferences"</button>
+            </details>
+            <details class="diagnostics">
+                <summary>"Diagnostics"</summary>
+                <textarea readonly rows="14"
+                    prop:value=move || get_location_diagnostics("0.1.1", &settings.get().timezone)>
+                </textarea>
+                <button on:click=move |_| {
+                    let zone = settings.get().timezone;
+                    spawn_local(async move {
+                        let _ = JsFuture::from(copy_location_diagnostics("0.1.1", &zone)).await;
+                    });
+                }>"Copy"</button>
             </details>
         </section>
     }

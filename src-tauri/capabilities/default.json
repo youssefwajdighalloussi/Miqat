@@ -3,6 +3,7 @@
   "identifier": "default",
   "description": "Permissions used by Miqat",
   "windows": ["main"],
+  "android": ["main"],
   "permissions": [
     "core:default",
     "notification:default",

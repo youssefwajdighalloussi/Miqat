@@ -270,6 +270,30 @@ button.active { background: #287052; border-color: #62b092; }
   font-size: 1rem;
 }
 
+.diagnostics {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid rgba(230, 238, 234, .10);
+  padding-top: 12px;
+}
+
+.diagnostics summary {
+  color: #e7c889;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.diagnostics textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid rgba(230, 238, 234, .14);
+  border-radius: 10px;
+  background: rgba(12, 29, 22, .9);
+  color: #b7c8c0;
+  padding: 10px;
+  font: 12px/1.45 Consolas, monospace;
+}
+
 .location-state {
   min-height: 24px;
 }

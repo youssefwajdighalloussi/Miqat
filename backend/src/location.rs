@@ -119,4 +119,15 @@ mod tests {
         assert!(sync_prayer_times(&mut settings, 91.0, 0.0, None, 1).is_err());
         assert!(cities::nearest_city(0.0, 0.0).is_none());
     }
+
+    #[test]
+    fn fixed_instant_and_zone_produce_same_location_date() {
+        let utc = Utc.with_ymd_and_hms(2026, 1, 1, 23, 30, 0).unwrap();
+        let mut settings = Settings::default();
+        settings.timezone = "Africa/Algiers".to_string();
+        assert_eq!(
+            local_date(&settings, utc),
+            NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()
+        );
+    }
 }

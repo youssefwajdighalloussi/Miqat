@@ -11,6 +11,77 @@ pub struct AppState {
     scheduler_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocationChoice {
+    state: String,
+    decision: String,
+    launch_id: String,
+    timestamp_ms: f64,
+    #[serde(default)]
+    asked_before: bool,
+    #[serde(default)]
+    last_fix: Option<String>,
+}
+
+fn location_choice_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|path| path.join("location_permission.json"))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn load_location_choice(app: tauri::AppHandle) -> Result<Option<LocationChoice>, String> {
+    let path = location_choice_path(&app)?;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_location_choice(
+    app: tauri::AppHandle,
+    state: String,
+    decision: String,
+    launch_id: String,
+    asked_before: bool,
+) -> Result<(), String> {
+    let path = location_choice_path(&app)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let previous = load_location_choice(app).unwrap_or(None);
+    let choice = LocationChoice {
+        state: state.clone(),
+        decision,
+        launch_id,
+        timestamp_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as f64)
+            .unwrap_or(0.0),
+        asked_before: previous
+            .as_ref()
+            .map(|value| value.asked_before)
+            .unwrap_or(false)
+            || asked_before,
+        last_fix: if state == "granted" {
+            Some("success".to_string())
+        } else {
+            previous
+                .and_then(|value| value.last_fix)
+                .or_else(|| Some("unknown".to_string()))
+        },
+    };
+    let text = serde_json::to_string_pretty(&choice).map_err(|error| error.to_string())?;
+    std::fs::write(path, text).map_err(|error| error.to_string())
+}
+
 fn prayer_alert_events(settings: &Settings, date: chrono::NaiveDate) -> Vec<(i64, String)> {
     if !settings.notifications_enabled {
         return Vec::new();
@@ -360,7 +431,9 @@ pub fn run() {
             open_location_settings,
             save_settings,
             notify_prayer,
-            next_prayer
+            next_prayer,
+            load_location_choice,
+            save_location_choice
         ))
         .run(tauri::generate_context!())
         .expect("error while running Miqat");
