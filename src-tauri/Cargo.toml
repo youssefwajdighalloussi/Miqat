@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 build = "build.rs"
 
+[lib]
+name = "miqat"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [dependencies]
 miqat-shared = { path = "../shared" }
 miqat-backend = { path = "../backend" }

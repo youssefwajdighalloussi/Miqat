@@ -4,7 +4,15 @@
   "version": "0.1.0",
   "identifier": "com.miqat",
   "bundle": {
-    "icon": ["icons/icon.ico"]
+    "active": true,
+    "targets": "nsis",
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "startMenuFolder": "Miqat"
+      }
+    }
   },
   "build": {
     "beforeDevCommand": "trunk serve --config frontend/Trunk.toml",

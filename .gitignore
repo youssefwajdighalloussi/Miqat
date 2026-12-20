@@ -1,6 +1,7 @@
 target/
 dist/
 node_modules/
+release/
 /frontend/dist/
 /src-tauri/gen/android/.gradle/
 /src-tauri/gen/android/app/build/
