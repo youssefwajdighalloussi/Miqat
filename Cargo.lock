@@ -2908,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "miqat"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "miqat-backend"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2945,7 +2945,7 @@ dependencies = [
 
 [[package]]
 name = "miqat-frontend"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -2962,7 +2962,7 @@ dependencies = [
 
 [[package]]
 name = "miqat-shared"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",

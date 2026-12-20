@@ -1,12 +1,15 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Miqat",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.miqat",
   "bundle": {
     "active": true,
     "targets": "nsis",
     "icon": ["icons/icon.ico", "icons/icon.png"],
+    "android": {
+      "versionCode": 1001
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",
